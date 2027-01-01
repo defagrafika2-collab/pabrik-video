@@ -15,7 +15,7 @@ import suara as V
 
 SINI = Path(__file__).parent
 DATA = Path(os.environ.get("DATA", "/data"))
-for d in ("proyek", "suara", "audio", "garis", "hasil", "sumber"):
+for d in ("proyek", "suara", "audio", "garis", "hasil", "sumber", "bagi"):
     (DATA / d).mkdir(parents=True, exist_ok=True)
 PEKERJA = Path(os.environ.get("PEKERJA", SINI.parent / "pekerja"))
 ZONA = ZoneInfo("Asia/Jakarta")
@@ -38,7 +38,7 @@ def tulis(p, d, rahasia=False):
     t.replace(p)
 
 
-SETELAN = dict(jamMulai="01:00", jamSelesai="05:00", hari=[0, 1, 2, 3, 4, 5, 6], jadwalAktif=True, tempo=1.0, musikDb=24, efekSuara=True, narator="narator_yono", profilUnggah="", halamanFacebook="")
+SETELAN = dict(jamMulai="01:00", jamSelesai="05:00", hari=[0, 1, 2, 3, 4, 5, 6], jadwalAktif=True, tempo=1.0, musikDb=24, efekSuara=True, narator="narator_yono", jalurUnggah="metricool", profilUnggah="", halamanFacebook="")
 setelan = lambda: {**SETELAN, **baca(DATA / "setelan.json", {})}
 rahasia = lambda: baca(DATA / "rahasia.json", {})
 
@@ -71,6 +71,13 @@ def masuk(req: Request):
 def dari_pekerja(req: Request):
     if not hmac.compare_digest(req.headers.get("x-kunci", "").encode(), rahasia()["pekerja"].encode()):
         raise HTTPException(401, "Kunci komputer tidak cocok.")
+
+
+def dari_claude(req: Request):
+    """Tugas terjadwal Claude: hanya boleh membaca dan melaporkan unggahan."""
+    k = rahasia().get("tugas")
+    if not k or not hmac.compare_digest(req.headers.get("authorization", "").encode(), f"Bearer {k}".encode()):
+        raise HTTPException(401, "Kunci Claude tidak cocok.")
 
 
 def beri_sesi(req, res):
@@ -369,8 +376,11 @@ MENUNGGAK = ("menunggu", "mengirim", "diproses")
 @app.get("/api/akun", dependencies=[Depends(masuk)])
 def api_akun():
     k, s = rahasia().get("uploadpost"), setelan()
+    if s["jalurUnggah"] == "metricool":
+        m = baca(DATA / "metricool.json", {})
+        return dict(jalur="metricool", terpasang="tugas" in rahasia(), platform=U.PLATFORM, akun={x: "" for x in m.get("platform", [])}, dicek=m.get("waktu"), ambil=JAM_CLAUDE, jatah=None, profil=[], halaman=[])
     if not k:
-        return dict(terpasang=False, platform=U.PLATFORM)
+        return dict(jalur="uploadpost", terpasang=False, platform=U.PLATFORM, akun={}, profil=[], halaman=[])
     try:
         a = U.akun(k)
         nama = [p["nama"] for p in a["profil"]]
@@ -383,7 +393,7 @@ def api_akun():
     if (pilih, hal_pilih) != (s["profilUnggah"], s["halamanFacebook"]):
         with kunci:
             tulis(DATA / "setelan.json", {**setelan(), "profilUnggah": pilih, "halamanFacebook": hal_pilih})
-    return dict(terpasang=True, platform=U.PLATFORM, profil=nama, pilih=pilih, akun=akun, halaman=hal, halamanPilih=hal_pilih, jatah=a["jatah"])
+    return dict(jalur="uploadpost", terpasang=True, platform=U.PLATFORM, profil=nama, pilih=pilih, akun=akun, halaman=hal, halamanPilih=hal_pilih, jatah=a["jatah"])
 
 
 def ubah_kiriman(pid, kid, **k):
@@ -397,8 +407,8 @@ def ubah_kiriman(pid, kid, **k):
         return x
 
 
-def kiriman_baru(platform, waktu):
-    return dict(id=secrets.token_hex(8), platform=platform, waktu=waktu, status="menunggu", coba=0, lagi=0, permintaan=None, hasil={}, galat="", dibuat=time.time())
+def kiriman_baru(platform, waktu, jalur_):
+    return dict(jalur=jalur_, id=secrets.token_hex(8), platform=platform, waktu=waktu, status="menunggu", coba=0, lagi=0, permintaan=None, hasil={}, galat="", dibuat=time.time())
 
 
 @app.post("/api/proyek/{pid}/kirim", dependencies=[Depends(masuk)])
@@ -407,7 +417,11 @@ def api_kirim(pid: str, d: dict):
     pf = [x for x in U.PLATFORM if isinstance(diminta, list) and x in diminta]
     if not pf:
         raise HTTPException(400, "Pilih paling sedikit satu platform.")
-    if not rahasia().get("uploadpost"):
+    jl = setelan()["jalurUnggah"]
+    if jl == "metricool":
+        if kurang := [U.PLATFORM[x] for x in pf if x not in baca(DATA / "metricool.json", {}).get("platform", [])]:
+            raise HTTPException(400, f"{', '.join(kurang)} belum tersambung di Metricool.")
+    elif not rahasia().get("uploadpost"):
         raise HTTPException(400, "API key Upload-Post belum dipasang di Setelan.")
     w = None
     if d.get("waktu"):
@@ -426,7 +440,7 @@ def api_kirim(pid: str, d: dict):
         sudah = [U.PLATFORM[x] for x in pf if any(k["hasil"].get(x, {}).get("ok") for k in p["kiriman"])]
         if sudah and not d.get("lagi"):
             raise HTTPException(409, f"Video ini sudah terbit di {', '.join(sudah)}.")
-        return ubah(pid, kiriman=p["kiriman"] + [kiriman_baru(pf, w)])
+        return ubah(pid, kiriman=p["kiriman"] + [kiriman_baru(pf, w, jl)])
 
 
 @app.delete("/api/proyek/{pid}/kirim/{kid}", dependencies=[Depends(masuk)])
@@ -447,7 +461,7 @@ def ulang_kirim(pid: str, kid: str):
             ubah_kiriman(pid, kid, status="menunggu", waktu=None, coba=0, lagi=0, galat="")
             return ambil(pid)
         kurang = [x for x in k["platform"] if not k["hasil"].get(x, {}).get("ok")]
-        baru = kiriman_baru(kurang, None)
+        baru = kiriman_baru(kurang, None, k.get("jalur", "uploadpost"))
         sisa = [{**x, "status": "selesai", "galat": "", "platform": [q for q in x["platform"] if q not in kurang]} if x["id"] == kid else x for x in ambil(pid)["kiriman"]]
         return ubah(pid, kiriman=[x for x in sisa if x["platform"]] + [baru])
 
@@ -492,12 +506,104 @@ def kirim_satu(pid, k, kn):
         tuntaskan(pid, k, h)
 
 
+# --- jalur Metricool: Claude mengambil kiriman yang siap sekali sehari, memasukkannya ke Metricool, lalu melapor
+JAM_CLAUDE = "05:38"  # WIB, sama dengan jadwal tugas di Claude
+
+
+def cari_kiriman(kid):
+    for p in semua():
+        for k in p.get("kiriman") or []:
+            if k["id"] == kid and k.get("jalur") == "metricool":
+                return p["id"], k
+    raise HTTPException(404, "Kiriman tidak ditemukan.")
+
+
+def jam_terbit(k):
+    """Jadwal yang sudah lewat digeser ke jam yang sama hari berikutnya, bukan terbit di jam sembarang."""
+    t, paling = k["waktu"], time.time() + 600
+    if not t:
+        return paling + 300
+    while t < paling:
+        t += 86400
+    return t
+
+
+@app.get("/api/claude/siap", dependencies=[Depends(dari_claude)])
+def claude_siap():
+    return dict(siap=[dict(id=k["id"], judul=p["judulYoutube"], platform=k["platform"], terbit=datetime.fromtimestamp(jam_terbit(k), ZONA).isoformat(timespec="minutes"))
+                      for p in semua() if p.get("status") == "selesai" for k in p.get("kiriman") or [] if k.get("jalur") == "metricool" and k["status"] == "menunggu"])
+
+
+@app.post("/api/claude/akun", dependencies=[Depends(dari_claude)])
+def claude_akun(d: dict):
+    ada = {re.sub("data$", "", str(x).lower()) for x in d.get("jaringan") or []}
+    pf = [x for x in U.METRICOOL if x in ada]
+    tulis(DATA / "metricool.json", dict(platform=pf, waktu=time.time()))
+    return dict(platform=pf)
+
+
+@app.post("/api/claude/{kid}/ambil", dependencies=[Depends(dari_claude)])
+def claude_ambil(kid: str, req: Request):
+    with kunci:
+        pid, k = cari_kiriman(kid)
+        p, f = ambil(pid), DATA / "hasil" / f"{pid}.mp4"
+        if k["status"] != "menunggu" or p["status"] != "selesai" or not f.exists():
+            raise HTTPException(409, "Kiriman ini tidak lagi menunggu.")
+        t = jam_terbit(k)
+        nama = f"{int(t) + 2 * 86400}-{secrets.token_urlsafe(24)}.mp4"
+        os.link(f, DATA / "bagi" / nama)  # tetap utuh walau videonya dirender ulang atau dihapus dari panel
+        ubah_kiriman(pid, kid, status="mengirim", mulai=time.time(), terbit=t, galat="")
+    alamat = f"{req.headers.get('x-forwarded-proto', req.url.scheme)}://{req.headers.get('host')}/media/{nama}"
+    return dict(date=datetime.fromtimestamp(t, ZONA).isoformat(timespec="seconds"), info=U.info_metricool(k["platform"], p["judulYoutube"], p["deskripsi"], alamat, datetime.fromtimestamp(t, ZONA).strftime("%Y-%m-%dT%H:%M:%S")))
+
+
+@app.post("/api/claude/{kid}/hasil", dependencies=[Depends(dari_claude)])
+def claude_hasil(kid: str, d: dict):
+    with kunci:
+        pid, k = cari_kiriman(kid)
+        if k["status"] != "mengirim" and not k.get("ragu"):
+            raise HTTPException(409, "Kiriman ini tidak sedang dikirim.")
+        ok, url = d.get("ok") is True, str(d.get("url") or "")
+        h = dict(ok=ok, url=url[:500] if re.match(r"https://([a-z0-9-]+\.)*metricool\.com/", url) else "", pesan="" if ok else str(d.get("pesan") or "Ditolak tanpa keterangan.")[:200])
+        return ubah_kiriman(pid, kid, hasil={x: h for x in k["platform"]}, status="selesai" if ok else "gagal", ragu=False, galat="")
+
+
+@app.api_route("/media/{nama}", methods=["GET", "HEAD"])
+def media(nama: str):
+    """Link sementara untuk diambil Metricool; namanya rahasia dan memuat batas waktunya."""
+    m, f = re.fullmatch(r"(\d{10})-[\w-]{32}\.mp4", nama), DATA / "bagi" / nama
+    if not m or int(m[1]) < time.time() or not f.exists():
+        raise HTTPException(404, "Tidak ditemukan.")
+    return FileResponse(f, media_type="video/mp4", headers={"X-Robots-Tag": "noindex", "Cache-Control": "private"})
+
+
+@app.post("/api/kunci-claude", dependencies=[Depends(masuk)])
+def kunci_claude(d: dict):
+    with kunci:
+        if d.get("ganti") or "tugas" not in rahasia():
+            simpan_rahasia(tugas=secrets.token_urlsafe(32))
+        return dict(kunci=rahasia()["tugas"])
+
+
+def rapikan_metricool():
+    for f in (DATA / "bagi").iterdir():
+        if int(f.name[:10]) < time.time():
+            f.unlink(missing_ok=True)
+    for p in semua():
+        for k in p.get("kiriman") or []:
+            if k.get("jalur") == "metricool" and k["status"] == "mengirim" and time.time() - k["mulai"] > 7200:
+                ubah_kiriman(p["id"], k["id"], status="gagal", ragu=True, galat="Claude tidak memberi kabar. Periksa dulu di Metricool sebelum mencoba lagi.")
+
+
 def putaran_kirim():
     with giliran:
+        rapikan_metricool()
         kn = rahasia().get("uploadpost")
         for p in semua() if kn else []:
             for k in p.get("kiriman") or []:
                 t = time.time()
+                if k.get("jalur") == "metricool":
+                    continue
                 if k["status"] in ("mengirim", "diproses") or k["status"] == "menunggu" and p["status"] == "selesai" and (k["waktu"] or 0) <= t and k["lagi"] <= t:
                     try:
                         kirim_satu(p["id"], k, kn)
@@ -676,6 +782,8 @@ async def ubah_setelan(req: Request):
         s["narator"] = d["narator"]
     if "musikDb" in d:
         s["musikDb"] = max(10, min(40, float(d["musikDb"])))
+    if d.get("jalurUnggah") in ("metricool", "uploadpost"):
+        s["jalurUnggah"] = d["jalurUnggah"]
     for k in ("profilUnggah", "halamanFacebook"):
         if isinstance(d.get(k), str):
             s[k] = d[k][:120]

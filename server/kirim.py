@@ -115,3 +115,18 @@ def status(kunci, permintaan):
     """(sudah_tuntas, hasil). Tuntas berarti tiap platform sudah punya jawaban."""
     d = _minta("GET", "/uploadposts/status", kunci, params={"request_id": permintaan})
     return d.get("status") in ("completed", "failed", "error"), hasil(d)
+
+
+# ---------------------------------------------------------------- Metricool, dikerjakan oleh tugas terjadwal Claude
+METRICOOL = ("youtube", "tiktok", "instagram", "facebook", "threads")
+
+
+def info_metricool(platform, judul, deskripsi, media, terbit):
+    """Isian createScheduledPost, siap dikirim apa adanya. `terbit` = jam WIB tanpa zona."""
+    d = dict(autoPublish=True, draft=False, descendants=[], firstCommentText="", hasNotReadNotes=False, media=[media], mediaAltText=[], shortener=False,
+             providers=[{"network": x} for x in platform], publicationDate=dict(dateTime=terbit, timezone="Asia/Jakarta"),
+             text=_potong(deskripsi.strip() or judul, 500 if "threads" in platform else 2200))
+    data = dict(youtube=dict(title=_potong(judul, 100), type="short", privacy="public", tags=[], category="ENTERTAINMENT", madeForKids=False),
+                tiktok=dict(title=_potong(judul, 90), privacyOption="PUBLIC_TO_EVERYONE", disableComment=False, disableDuet=False, disableStitch=False),
+                instagram=dict(type="REEL", showReelOnFeed=True), facebook=dict(type="REEL", title=_potong(judul, 255)), threads={})
+    return {**d, **{f"{x}Data": data[x] for x in platform}}
