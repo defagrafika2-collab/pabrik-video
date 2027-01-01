@@ -22,8 +22,9 @@ RASA = {"": "Biasa", "sedih": "Sedih", "takut": "Cemas", "tertawa": "Tertawa", "
 RAMBUT = {"odango": "Cepol dua", "twin": "Kuncir dua", "pony": "Kuncir", "ekorkuda": "Ekor kuda", "long": "Panjang", "wavy": "Bergelombang", "bob": "Bob", "bun": "Sanggul", "kepang": "Kepang dua", "kepangsamping": "Kepang samping",
           "bando": "Bando", "side": "Belah samping", "quiff": "Jambul depan", "jambul": "Jambul kecil", "curtain": "Belah tengah", "slick": "Klimis", "curly": "Keriting", "kribo": "Kribo", "duri": "Jabrik", "mohawk": "Mohawk", "mullet": "Mullet", "bowl": "Batok", "cepak": "Cepak", "botak": "Botak", "polos": "Tipis"}
 AKSESORI = {"kumis": "Kumis", "kacamata": "Kacamata", "mahkota": "Mahkota", "jubah": "Jubah", "topi_polisi": "Topi polisi", "topi_pesta": "Topi pesta", "topi_lebar": "Topi lebar", "pipi_merah": "Pipi merah"}
-SUARA = {"narator": "Narator", "anak": "Anak perempuan", "kakek": "Kakek", "pria": "Laki-laki", "monster": "Monster"}
-KATALOG = dict(tempat=TEMPAT, aksi=AKSI, ekspresi=EKSPRESI, kamera=KAMERA, efek=EFEK, benda=BENDA, ukuran=UKURAN, hadap=HADAP, rasa=RASA, rambut=RAMBUT, aksesori=AKSESORI, suara=SUARA)
+SUARA = {"anak": "Anak kecil", "gadis": "Remaja perempuan", "pemuda": "Remaja laki-laki", "pria": "Bapak-bapak", "ibu": "Ibu-ibu", "nenek": "Nenek", "kakek": "Kakek", "monster": "Monster"}
+NARATOR = {"narator_ara": "Ara, perempuan, jelas dan hangat", "narator_naya": "Naya, perempuan, lebih berat dan tenang", "narator_imel": "Imel, perempuan, ceria", "narator_koko": "Koko, laki-laki, dewasa dan ramah", "narator_vik": "Vik, laki-laki, bersemangat"}
+KATALOG = dict(tempat=TEMPAT, aksi=AKSI, ekspresi=EKSPRESI, kamera=KAMERA, efek=EFEK, benda=BENDA, ukuran=UKURAN, hadap=HADAP, rasa=RASA, rambut=RAMBUT, aksesori=AKSESORI, suara=SUARA, narator=NARATOR)
 L = lambda d: Literal[tuple(d)]
 
 

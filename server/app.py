@@ -37,7 +37,7 @@ def tulis(p, d, rahasia=False):
     t.replace(p)
 
 
-SETELAN = dict(jamMulai="01:00", jamSelesai="05:00", hari=[0, 1, 2, 3, 4, 5, 6], jadwalAktif=True, tempo=1.0, musikDb=22, efekSuara=True)
+SETELAN = dict(jamMulai="01:00", jamSelesai="05:00", hari=[0, 1, 2, 3, 4, 5, 6], jadwalAktif=True, tempo=1.0, musikDb=24, efekSuara=True, narator="narator_ara")
 setelan = lambda: {**SETELAN, **baca(DATA / "setelan.json", {})}
 rahasia = lambda: baca(DATA / "rahasia.json", {})
 
@@ -166,10 +166,12 @@ def kira(p):
     return d
 
 
-def jenis(p, a):
+def jenis(p, a, nar=None):
+    nar = nar or setelan()["narator"]
     if a.get("suara", "narator") == "narator":
-        return "narator"
-    return next((c.get("suara", "pria") for c in p["tokoh"] if c["id"] == a["suara"]), "narator")
+        return nar
+    j = next((c.get("suara", "pria") for c in p["tokoh"] if c["id"] == a["suara"]), "")
+    return j if j in V.SUARA else nar
 
 
 def garis(p):
@@ -303,14 +305,16 @@ def kerjakan(pid, lanjut):
     if p["status"] != "suara":
         return
     k, s, n = rahasia().get("elevenlabs"), setelan(), len(p["adegan"])
-    fs, d = [], []
-    for i, a in enumerate(p["adegan"]):
+
+    def maju(x):
         if ambil(pid)["status"] != "suara":
-            return
-        f, kata, dur = V.buat_adegan(a["teks"], jenis(p, a), a.get("rasa", ""), a.get("ulang", 0), s["tempo"], k, DATA / "suara")
-        fs.append(f)
-        d.append((kata, dur))
-        ubah(pid, persen=round((i + 1) / n * 100))
+            return False
+        ubah(pid, persen=round(x / n * 100))
+        return True
+    h = V.buat_semua([(a["teks"], jenis(p, a, s["narator"]), a.get("rasa", ""), a.get("ulang", 0)) for a in p["adegan"]], s["tempo"], k, DATA / "suara", maju)
+    if h is None or ambil(pid)["status"] != "suara":
+        return
+    fs, d = [x[0] for x in h], [x[1:] for x in h]
     tm = V.susun(p, d)
     if not lanjut:
         ubah(pid, status="draf", persen=0, durasi=tm["total"])
@@ -441,6 +445,8 @@ async def ubah_setelan(req: Request):
             s[k] = bool(d[k])
     if "tempo" in d:
         s["tempo"] = max(0.8, min(1.25, float(d["tempo"])))
+    if d.get("narator") in V.NARATOR:
+        s["narator"] = d["narator"]
     if "musikDb" in d:
         s["musikDb"] = max(10, min(40, float(d["musikDb"])))
     tulis(DATA / "setelan.json", s)
