@@ -26,6 +26,8 @@ SUARA = {
     "kakek": "tX4zpyB6s34no1FgD0Mm",
     "monster": "LxiqOV1uxBCgYTeitAHf",
 }
+# Suara ini dibuat untuk Eleven v4; di v3 bunyinya seperti orang lain. Setelan suara tidak dikirim = setelan asli pemiliknya.
+HANYA_V3 = {SUARA["narator_vik"]}
 NARATOR = [k for k in SUARA if k.startswith("narator_")]
 RASA = {"": "", "sedih": "[sad]", "takut": "[worried]", "tertawa": "[laughing]", "berbisik": "[whispering]", "senang": "[cheerful]"}
 
@@ -40,7 +42,7 @@ def bersih(teks):
 
 def _minta(teks, jenis, seed, kunci):
     vid = SUARA[jenis]
-    badan = json.dumps(dict(text=teks, model_id="eleven_v3", language_code="id", seed=seed, voice_settings=dict(stability=0.5, similarity_boost=0.8))).encode()
+    badan = json.dumps(dict(text=teks, model_id="eleven_v3" if vid in HANYA_V3 else "eleven_v4", language_code="id", seed=seed)).encode()
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{vid}/with-timestamps?output_format=mp3_44100_128"
     for k in range(3):
         try:
@@ -63,7 +65,7 @@ def _minta(teks, jenis, seed, kunci):
 
 
 def kunci_adegan(teks, jenis, rasa, ulang, tempo):
-    return hashlib.sha1(json.dumps([bersih(teks), SUARA[jenis], rasa, ulang, round(tempo, 2), "murni"]).encode()).hexdigest()[:20]
+    return hashlib.sha1(json.dumps([bersih(teks), SUARA[jenis], rasa, ulang, round(tempo, 2), "v4-asli"]).encode()).hexdigest()[:20]
 
 
 def _pcm(mp3, saring, sr=SR):
@@ -147,7 +149,7 @@ def buat_semua(baris, tempo, kunci, folder: Path, maju=lambda n: True):
                 teks += ("\n\n" if teks else "") + (RASA.get(baris[i][2], "") + " " if RASA.get(baris[i][2]) else "")
                 letak.append((len(teks), len(teks) + len(baris[i][0])))
                 teks += baris[i][0]
-            mentah = folder / (hashlib.sha1(json.dumps([teks, SUARA[j], u, "v2"]).encode()).hexdigest()[:20] + ".mentah")
+            mentah = folder / (hashlib.sha1(json.dumps([teks, SUARA[j], u, "v4-asli"]).encode()).hexdigest()[:20] + ".mentah")
             if mentah.exists():
                 d = json.loads(mentah.read_text())
             else:
