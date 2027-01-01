@@ -5,31 +5,29 @@ from pathlib import Path
 import imageio_ffmpeg
 import numpy as np
 import soundfile as sf
-from scipy.ndimage import maximum_filter1d, uniform_filter1d
 from scipy.signal import butter, fftconvolve, sosfilt, sosfiltfilt
 
 FF = imageio_ffmpeg.get_ffmpeg_exe()
 SR = 44100
-# id suara, geser nada (semiton), penyesuai tempo. Suara dipakai apa adanya: menggeser dan meratakan nada membuatnya redup dan kaku.
+# Suara dipakai murni: tanpa geser nada, tanpa penyaring, tanpa perataan. Semua tokoh dipilih yang latarnya hening.
 SUARA = {
-    "narator_yono": ("wtaAYw9Hw6Q1hObmf9qF", 0, 1.0),
-    "narator_ara": ("PdpmT2AR9MqntVMKRiRT", 0, 1.0),
-    "narator_naya": ("Mmxx4LIgXY55V0tU6nqZ", 0, 1.06),
-    "narator_imel": ("aMfahrPrIAeZCR24Twfe", 0, 1.0),
-    "narator_koko": ("18tT0BqUzgW3DYSBWtji", 0, 1.0),
-    "narator_vik": ("DxHSoSfqjcPfPbzWJ8Va", 0, 1.06),
-    "anak": ("7VonTOJJIji4pYUhH8r1", 0, 1.0),
-    "gadis": ("pi8zxCKjY8vOSi7umXnz", 0, 0.95),
-    "pemuda": ("Yd6s4XQggRRfViJo1St1", 0, 0.95),
-    "pria": ("18tT0BqUzgW3DYSBWtji", 0, 1.0),
-    "ibu": ("LvI7d3iBzn0775AZq0rB", 0, 1.0),
-    "nenek": ("bJDJ2culDF5curzpPboT", 0, 0.95),
-    "kakek": ("tX4zpyB6s34no1FgD0Mm", 0, 1.12),
-    "monster": ("tX4zpyB6s34no1FgD0Mm", -2.5, 1.12),
+    "narator_yono": "wtaAYw9Hw6Q1hObmf9qF",
+    "narator_ara": "PdpmT2AR9MqntVMKRiRT",
+    "narator_naya": "Mmxx4LIgXY55V0tU6nqZ",
+    "narator_imel": "aMfahrPrIAeZCR24Twfe",
+    "narator_koko": "18tT0BqUzgW3DYSBWtji",
+    "narator_vik": "DxHSoSfqjcPfPbzWJ8Va",
+    "anak": "aMfahrPrIAeZCR24Twfe",
+    "gadis": "TrU3igk19A4aIUi2GAA2",
+    "pemuda": "eESTQeTcGUli0jYysKtx",
+    "pria": "ieGhODKew1vq7hk7W2fU",
+    "ibu": "LcvlyuBGMjj1h4uAtQjo",
+    "nenek": "bJDJ2culDF5curzpPboT",
+    "kakek": "tX4zpyB6s34no1FgD0Mm",
+    "monster": "LxiqOV1uxBCgYTeitAHf",
 }
 NARATOR = [k for k in SUARA if k.startswith("narator_")]
 RASA = {"": "", "sedih": "[sad]", "takut": "[worried]", "tertawa": "[laughing]", "berbisik": "[whispering]", "senang": "[cheerful]"}
-DASAR_TEMPO = 1.08
 
 
 class SuaraGagal(Exception):
@@ -41,7 +39,7 @@ def bersih(teks):
 
 
 def _minta(teks, jenis, seed, kunci):
-    vid = SUARA[jenis][0]
+    vid = SUARA[jenis]
     badan = json.dumps(dict(text=teks, model_id="eleven_v3", language_code="id", seed=seed, voice_settings=dict(stability=0.5, similarity_boost=0.8))).encode()
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{vid}/with-timestamps?output_format=mp3_44100_128"
     for k in range(3):
@@ -65,7 +63,7 @@ def _minta(teks, jenis, seed, kunci):
 
 
 def kunci_adegan(teks, jenis, rasa, ulang, tempo):
-    return hashlib.sha1(json.dumps([bersih(teks), SUARA[jenis], rasa, ulang, round(tempo, 2), "v4"]).encode()).hexdigest()[:20]
+    return hashlib.sha1(json.dumps([bersih(teks), SUARA[jenis], rasa, ulang, round(tempo, 2), "murni"]).encode()).hexdigest()[:20]
 
 
 def _pcm(mp3, saring, sr=SR):
@@ -86,7 +84,7 @@ def keras(y, sr=SR):
 
 
 def _potong(y, d, mulai, akhir, teks, laju, fw, fj):
-    """Ambil satu kalimat (huruf ke-mulai..akhir) dari rekaman y, rapikan jedanya, samakan kerasnya, simpan."""
+    """Ambil satu kalimat (huruf ke-mulai..akhir) dari rekaman y, lalu simpan apa adanya."""
     st, en, ch = d["character_start_times_seconds"], d["character_end_times_seconds"], d["characters"]
     lalu = en[mulai - 1] if mulai else 0.0
     nanti = st[akhir] if akhir < len(st) else len(y) / SR * laju
@@ -101,32 +99,9 @@ def _potong(y, d, mulai, akhir, teks, laju, fw, fj):
         raise SuaraGagal("ElevenLabs mengirim suara kosong. Tekan Ulang suara.")
     i0, i1 = max(0, a[0] - 900), min(len(y), a[-1] + 3500)
     y = y[i0:i1]
-    H = 441
-    senyap = np.sqrt(np.convolve(y ** 2, np.ones(H) / H, "same"))[::H] < g
-    simpan, z0 = np.ones(len(y), bool), None
-    for q in range(len(senyap) + 1):
-        if q < len(senyap) and senyap[q]:
-            z0 = q if z0 is None else z0
-        else:
-            if z0 is not None and (q - z0) * H / SR > 0.42:
-                simpan[int(z0 * H + 0.19 * SR): int(q * H - 0.19 * SR)] = False
-            z0 = None
-    cs = np.concatenate([[0], np.cumsum(simpan)])
-    peta = lambda t: cs[int(np.clip(t / laju * SR - o - i0, 0, len(y)))] / SR
-    yy = y[simpan]
-    for c in cs[np.where(np.diff(simpan.astype(int)) == -1)[0] + 1]:
-        if 220 < c < len(yy) - 220:
-            w = np.linspace(1, 0, 220)
-            yy[c - 220:c] *= w
-            yy[c:c + 220] *= w[::-1]
-    yy[:300] *= np.linspace(0, 1, 300)
-    yy[-1500:] *= np.linspace(1, 0, 1500)[-len(yy[-1500:]):]
-    # samakan kerasnya; puncak tajam (suara berat) diredam dulu supaya tidak dipelankan pembatas akhir
-    y = yy
-    for _ in range(3):
-        y = y * 10 ** ((-20 - keras(y)) / 20)
-        e = uniform_filter1d(maximum_filter1d(np.abs(y), 441), 441)
-        y = y * np.minimum(1, 0.38 / (e + 1e-9))
+    peta = lambda t: float(np.clip(t / laju * SR - o - i0, 0, len(y))) / SR
+    y[:300] *= np.linspace(0, 1, 300)
+    y[-1500:] *= np.linspace(1, 0, 1500)[-len(y[-1500:]):]
     dur = len(y) / SR
     asli, t, baru = teks.split(), [], True
     for i in range(mulai, akhir):
@@ -172,7 +147,7 @@ def buat_semua(baris, tempo, kunci, folder: Path, maju=lambda n: True):
                 teks += ("\n\n" if teks else "") + (RASA.get(baris[i][2], "") + " " if RASA.get(baris[i][2]) else "")
                 letak.append((len(teks), len(teks) + len(baris[i][0])))
                 teks += baris[i][0]
-            mentah = folder / (hashlib.sha1(json.dumps([teks, SUARA[j][0], u, "v2"]).encode()).hexdigest()[:20] + ".mentah")
+            mentah = folder / (hashlib.sha1(json.dumps([teks, SUARA[j], u, "v2"]).encode()).hexdigest()[:20] + ".mentah")
             if mentah.exists():
                 d = json.loads(mentah.read_text())
             else:
@@ -188,11 +163,9 @@ def buat_semua(baris, tempo, kunci, folder: Path, maju=lambda n: True):
                         raise SuaraGagal("Suara dari ElevenLabs tidak cocok dengan naskah. Coba lagi.")
                     dari = a + len(baris[i][0])
                     letak.append((a, dari))
-            _, st, laju = SUARA[j]
-            laju *= DASAR_TEMPO * tempo
-            y = _pcm(base64.b64decode(d["audio_base64"]),
-                     f"rubberband=pitch={2 ** (st / 12):.5f}:tempo={laju:.4f}:pitchq=quality,highpass=f=75,"
-                     f"equalizer=f=300:t=q:w=1:g=-1.5,equalizer=f=3500:t=q:w=0.8:g={0 if SUARA[j][0] == SUARA['pria'][0] else 2.5},acompressor=threshold=0.08:ratio=2.5:attack=8:release=120:knee=4")
+            laju = tempo  # 1.0 = kecepatan asli, rekaman tidak disentuh
+            y = _pcm(base64.b64decode(d["audio_base64"]), "anull" if abs(laju - 1) < 0.005 else f"rubberband=tempo={laju:.4f}:pitchq=quality")
+            y *= 10 ** ((-20 - keras(y)) / 20)  # satu volume tetap untuk seluruh rekaman
             for i, (a, z) in zip(b, letak):
                 _potong(y, al, a, z, baris[i][0], laju, folder / f"{nama[i]}.wav", folder / f"{nama[i]}.json")
     maju(len(baris))
@@ -280,22 +253,6 @@ def _efek(tm):
             add(a, noise(0.07, 120, 1300) * np.exp(-45 * tt(0.07)), 0.35 * g)
             a += j
 
-    def tawa(a, b):
-        while a < b:
-            for j in range(4):
-                k, w = tt(0.1), rg.uniform(330, 560)
-                add(a + j * 0.12, np.sin(2 * np.pi * w * k * (1 - 0.6 * k)) * np.hanning(len(k)), 0.05)
-            a += rg.uniform(0.22, 0.4)
-
-    def sorak(a, d):
-        k = tt(d)
-        e = np.minimum(1, k / 0.35) * np.minimum(1, (d - k) / 0.6)
-        add(a, (noise(d, 350, 1500) + 0.6 * noise(d, 1500, 3800)) * e, 0.08)
-
-    def angin(a, d, g=1):
-        k = tt(d)
-        add(a, noise(d, 250, 1100) * np.sin(np.pi * k / d), 0.25 * g)
-
     kilau(0.1, 0.7)
     st = 0.0
     norm = lambda x: re.sub(r"[^a-z0-9]", "", x.lower())
@@ -312,16 +269,11 @@ def _efek(tm):
         for k in set(aksi):
             if k == "lari" or k == "lari_tempat": tapak(st, cut)
             elif k == "jalan": tapak(st, st + 1.5, 0.3, 0.8)
-            elif k == "tertawa": tawa(st + 0.2, cut)
             elif k == "membeku": beku(st + 0.1)
             elif k == "takut": boing(st + 0.15, 380, 0.5)
             elif k == "lompat": boing(st + 0.1, 300, 0.7)
             elif k == "jatuh": boing(st + 0.05, 260, 0.7); dum(st + 0.45, 0.7)
-            elif k == "sorak": sorak(st, cut - st)
-            elif k == "terbang": angin(st, cut - st)
             elif k == "tunjuk": pop(st + 0.15, 420, 0.7)
-        if a.get("aksiWarga") == "sorak" and a.get("warga"):
-            sorak(st, cut - st)
         for k in a.get("efek", []):
             if k == "kilau": kilau(t0, 0.9)
             elif k == "hati": kilau(t0, 0.7)
@@ -329,7 +281,6 @@ def _efek(tm):
             elif k == "kilat": add(t0, noise(0.5, 1500, 10000) * np.exp(-9 * tt(0.5)), 0.35); dum(t0, 0.8)
             elif k == "asap": whoosh(t0, 2.5); pop(t0, 300, 0.8)
             elif k == "abu": beku(t0)
-            elif k in ("salju",): angin(st, cut - st, 0.6)
             elif k.startswith("angka"): pop(t0, 400 + 130 * int(k[-1]), 1)
             elif k in ("tanya", "seru"): pop(t0, 620, 1)
         st = cut
@@ -372,7 +323,10 @@ def campur(tm, berkas_suara, musik, keluar: Path, musik_db=22.0, pakai_efek=True
     # satu penguatan tetap untuk seluruh video, supaya volumenya tidak naik-turun sendiri
     r = subprocess.run([FF, "-hide_banner", "-i", "-", "-af", "ebur128", "-f", "null", "-"], input=buf.getvalue(), capture_output=True)
     lufs = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", r.stderr.decode("utf8", "replace"))[-1])
-    r = subprocess.run([FF, "-v", "error", "-y", "-i", "-", "-af", f"volume={-13.8 - lufs:.2f}dB,aresample=176400,alimiter=limit=0.8:attack=3:release=60:level=false",
-                        "-ar", str(SR), "-c:a", "aac", "-b:a", "192k", str(keluar)], input=buf.getvalue(), capture_output=True)
+    # dikeraskan hanya sejauh puncaknya tidak perlu ditekan; pembatas cuma pengaman
+    puncak = 20 * np.log10(max(1e-9, np.abs(y).max()))
+    naik = max(min(-14 - lufs, -1.5 - puncak), -15.5 - lufs)
+    r = subprocess.run([FF, "-v", "error", "-y", "-i", "-", "-af", f"volume={naik:.2f}dB,alimiter=limit=0.89:attack=3:release=60:level=false",
+                        "-ar", str(SR), "-c:a", "aac", "-b:a", "256k", str(keluar)], input=buf.getvalue(), capture_output=True)
     if r.returncode:
         raise SuaraGagal("Pencampuran suara gagal.")
