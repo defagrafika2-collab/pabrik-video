@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
+import kirim as U
 import naskah as N
 import suara as V
 
@@ -37,7 +38,7 @@ def tulis(p, d, rahasia=False):
     t.replace(p)
 
 
-SETELAN = dict(jamMulai="01:00", jamSelesai="05:00", hari=[0, 1, 2, 3, 4, 5, 6], jadwalAktif=True, tempo=1.0, musikDb=24, efekSuara=True, narator="narator_yono")
+SETELAN = dict(jamMulai="01:00", jamSelesai="05:00", hari=[0, 1, 2, 3, 4, 5, 6], jadwalAktif=True, tempo=1.0, musikDb=24, efekSuara=True, narator="narator_yono", profilUnggah="", halamanFacebook="")
 setelan = lambda: {**SETELAN, **baca(DATA / "setelan.json", {})}
 rahasia = lambda: baca(DATA / "rahasia.json", {})
 
@@ -140,7 +141,7 @@ def ambil(pid):
     p = baca(jalur(pid), None)
     if not p:
         raise HTTPException(404, "Video tidak ditemukan.")
-    return {**dict(tempatBaru=[], bendaBaru=[], link="", sumber=None), **p}
+    return {**dict(tempatBaru=[], bendaBaru=[], link="", sumber=None, kiriman=[]), **p}
 
 
 def ubah(pid, **k):
@@ -184,10 +185,10 @@ def garis(p):
 
 @app.get("/api/proyek", dependencies=[Depends(masuk)])
 def daftar():
-    return [{k: p.get(k) for k in ("id", "nama", "judulYoutube", "status", "persen", "galat", "dibuat", "durasi", "selesai")} for p in semua()]
+    return [{k: p.get(k) for k in ("id", "nama", "judulYoutube", "status", "persen", "galat", "dibuat", "durasi", "selesai", "kiriman")} for p in semua()]
 
 
-BARU = dict(judul1="", judul2="", judulYoutube="", deskripsi="", tokoh=[], tempatBaru=[], bendaBaru=[], adegan=[], ide="", link="", sumber=None, status="draf", persen=0, galat="", sekarang=False)
+BARU = dict(judul1="", judul2="", judulYoutube="", deskripsi="", tokoh=[], tempatBaru=[], bendaBaru=[], adegan=[], ide="", link="", sumber=None, kiriman=[], status="draf", persen=0, galat="", sekarang=False)
 
 
 @app.post("/api/proyek", dependencies=[Depends(masuk)])
@@ -229,9 +230,11 @@ async def simpan(pid: str, req: Request):
             if jeda[i]:
                 a["jeda"] = max(0.1, min(3, float(jeda[i])))
         b["adegan"], b["tokoh"], b["tempatBaru"], b["bendaBaru"] = b["adegan"][:60], b["tokoh"][:12], b["tempatBaru"][:8], b["bendaBaru"][:8]
-        isi_lama = [p.get(k) for k in b]
+        gambar = [k for k in b if k not in ("judulYoutube", "deskripsi")]  # dua ini tidak terlihat di video, jadi tidak perlu render ulang
+        rata = lambda: [[{"ulang": 0, **a, "teks": V.bersih(a["teks"])[:200]} for a in p[k]] if k == "adegan" else p.get(k) for k in gambar]
+        isi_lama = rata()
         p.update(b, nama=str(d.get("nama", p["nama"]))[:80], ide=str(d.get("ide", p["ide"]))[:12000], link=str(d.get("link", p["link"]))[:300])
-        if p["status"] == "selesai" and isi_lama != [p.get(k) for k in b]:
+        if p["status"] == "selesai" and isi_lama != rata():
             p["status"] = "draf"
         tulis(jalur(pid), p)
     return p
@@ -240,7 +243,8 @@ async def simpan(pid: str, req: Request):
 @app.delete("/api/proyek/{pid}", dependencies=[Depends(masuk)])
 def hapus(pid: str):
     with kunci:
-        ambil(pid)
+        if any(k["status"] == "mengirim" for k in ambil(pid)["kiriman"]):
+            raise HTTPException(409, "Video ini sedang diunggah. Tunggu sampai selesai.")
         jalur(pid).unlink()
     for f in (DATA / "hasil" / f"{pid}.mp4", DATA / "audio" / f"{pid}.m4a", DATA / "garis" / f"{pid}.json", DATA / "sumber" / f"{pid}.jpg"):
         f.unlink(missing_ok=True)
@@ -330,6 +334,193 @@ def api_tulis(pid: str):
         return pasang_naskah(pid, N.tulis(p["ide"], sumber(pid, p), DATA / "sumber" / f"{pid}.jpg", k))
     except N.NaskahGagal as e:
         raise HTTPException(502, str(e))
+
+
+@app.post("/api/proyek/{pid}/judul/perintah", dependencies=[Depends(masuk)])
+def api_perintah_judul(pid: str):
+    return dict(teks=N.perintah_judul(cerita(pid), True))
+
+
+def cerita(pid):
+    p = ambil(pid)
+    if not any(a["teks"].strip() for a in p["adegan"]):
+        raise HTTPException(400, "Buat dulu ceritanya.")
+    return p
+
+
+@app.post("/api/proyek/{pid}/judul", dependencies=[Depends(masuk)])
+def api_judul(pid: str, d: dict):
+    p, k = cerita(pid), rahasia().get("claude")
+    if "teks" not in d and not k:
+        raise HTTPException(400, "API key Claude belum dipasang di Setelan.")
+    try:
+        j = N.baca_judul(str(d["teks"])[:20000]) if "teks" in d else N.tulis_judul(p, k)
+    except N.NaskahGagal as e:
+        raise HTTPException(400, str(e))
+    ubah(pid, **j)
+    return j
+
+
+# ---------------------------------------------------------------- unggah ke platform
+# kiriman: menunggu -> mengirim -> diproses -> selesai | gagal. Jadwalnya dipegang panel ini, bukan Upload-Post.
+MENUNGGAK = ("menunggu", "mengirim", "diproses")
+
+
+@app.get("/api/akun", dependencies=[Depends(masuk)])
+def api_akun():
+    k, s = rahasia().get("uploadpost"), setelan()
+    if not k:
+        return dict(terpasang=False, platform=U.PLATFORM)
+    try:
+        a = U.akun(k)
+        nama = [p["nama"] for p in a["profil"]]
+        pilih = s["profilUnggah"] if s["profilUnggah"] in nama else next((p["nama"] for p in a["profil"] if p["akun"]), nama[0] if nama else "")
+        akun = next((p["akun"] for p in a["profil"] if p["nama"] == pilih), {})
+        hal = U.halaman_facebook(k, pilih) if "facebook" in akun else []
+    except U.KirimGagal as e:
+        raise HTTPException(502, str(e))
+    hal_pilih = s["halamanFacebook"] if s["halamanFacebook"] in [h["id"] for h in hal] else (hal[0]["id"] if hal else "")
+    if (pilih, hal_pilih) != (s["profilUnggah"], s["halamanFacebook"]):
+        with kunci:
+            tulis(DATA / "setelan.json", {**setelan(), "profilUnggah": pilih, "halamanFacebook": hal_pilih})
+    return dict(terpasang=True, platform=U.PLATFORM, profil=nama, pilih=pilih, akun=akun, halaman=hal, halamanPilih=hal_pilih, jatah=a["jatah"])
+
+
+def ubah_kiriman(pid, kid, **k):
+    with kunci:
+        d = ambil(pid)["kiriman"]
+        x = next((x for x in d if x["id"] == kid), None)
+        if not x:
+            raise HTTPException(404, "Jadwal unggah tidak ditemukan.")
+        x.update(k)
+        ubah(pid, kiriman=d)
+        return x
+
+
+def kiriman_baru(platform, waktu):
+    return dict(id=secrets.token_hex(8), platform=platform, waktu=waktu, status="menunggu", coba=0, lagi=0, permintaan=None, hasil={}, galat="", dibuat=time.time())
+
+
+@app.post("/api/proyek/{pid}/kirim", dependencies=[Depends(masuk)])
+def api_kirim(pid: str, d: dict):
+    diminta = d.get("platform")
+    pf = [x for x in U.PLATFORM if isinstance(diminta, list) and x in diminta]
+    if not pf:
+        raise HTTPException(400, "Pilih paling sedikit satu platform.")
+    if not rahasia().get("uploadpost"):
+        raise HTTPException(400, "API key Upload-Post belum dipasang di Setelan.")
+    w = None
+    if d.get("waktu"):
+        try:
+            w = datetime.strptime(str(d["waktu"])[:16], "%Y-%m-%dT%H:%M").replace(tzinfo=ZONA).timestamp()
+        except ValueError:
+            raise HTTPException(400, "Waktunya belum benar.")
+        if not time.time() - 60 < w < time.time() + 366 * 86400:
+            raise HTTPException(400, "Pilih waktu yang belum lewat.")
+    with kunci:
+        p = cerita(pid)
+        if not p["judulYoutube"].strip():
+            raise HTTPException(400, "Isi dulu judul unggahannya.")
+        if sama := [U.PLATFORM[x] for x in pf if any(x in k["platform"] and k["status"] in MENUNGGAK for k in p["kiriman"])]:
+            raise HTTPException(409, f"Sudah ada jadwal untuk {', '.join(sama)}. Batalkan dulu yang itu.")
+        sudah = [U.PLATFORM[x] for x in pf if any(k["hasil"].get(x, {}).get("ok") for k in p["kiriman"])]
+        if sudah and not d.get("lagi"):
+            raise HTTPException(409, f"Video ini sudah terbit di {', '.join(sudah)}.")
+        return ubah(pid, kiriman=p["kiriman"] + [kiriman_baru(pf, w)])
+
+
+@app.delete("/api/proyek/{pid}/kirim/{kid}", dependencies=[Depends(masuk)])
+def batal_kirim(pid: str, kid: str):
+    with kunci:
+        if ubah_kiriman(pid, kid)["status"] in ("mengirim", "diproses"):
+            raise HTTPException(409, "Unggahan ini sudah berjalan.")
+        return ubah(pid, kiriman=[k for k in ambil(pid)["kiriman"] if k["id"] != kid])
+
+
+@app.post("/api/proyek/{pid}/kirim/{kid}/ulang", dependencies=[Depends(masuk)])
+def ulang_kirim(pid: str, kid: str):
+    with kunci:
+        k = ubah_kiriman(pid, kid)
+        if k["status"] != "gagal":
+            raise HTTPException(409, "Unggahan ini tidak gagal.")
+        if k.get("ragu"):  # mungkin sudah sampai: pakai tanda yang sama supaya tidak terbit dua kali
+            ubah_kiriman(pid, kid, status="menunggu", waktu=None, coba=0, lagi=0, galat="")
+            return ambil(pid)
+        kurang = [x for x in k["platform"] if not k["hasil"].get(x, {}).get("ok")]
+        baru = kiriman_baru(kurang, None)
+        sisa = [{**x, "status": "selesai", "galat": "", "platform": [q for q in x["platform"] if q not in kurang]} if x["id"] == kid else x for x in ambil(pid)["kiriman"]]
+        return ubah(pid, kiriman=[x for x in sisa if x["platform"]] + [baru])
+
+
+JEDA_COBA = (60, 300, 900, 1800)
+giliran = threading.Lock()
+
+
+def tuntaskan(pid, k, h, pesan="Tidak ada kabar dari Upload-Post. Periksa akunnya sebelum mencoba lagi."):
+    h = {x: h.get(x) or dict(ok=False, url="", pesan=pesan) for x in k["platform"]}
+    ubah_kiriman(pid, k["id"], hasil=h, ragu=False, galat="", status="selesai" if all(x["ok"] for x in h.values()) else "gagal")
+
+
+def kirim_satu(pid, k, kn):
+    s = setelan()
+    if k["status"] == "diproses":
+        try:
+            tuntas, h = U.status(kn, k["permintaan"])
+        except U.KirimGagal:
+            tuntas, h = False, {}
+        if tuntas or all(x in h for x in k["platform"]) or time.time() - k["mulai"] > 6 * 3600:
+            tuntaskan(pid, k, h)
+        return
+    with kunci:  # dibatalkan atau videonya diubah sesaat sebelum dikirim
+        p = ambil(pid)
+        if p["status"] != "selesai" or not any(x["id"] == k["id"] and x["status"] == k["status"] for x in p["kiriman"]):
+            return
+        k = ubah_kiriman(pid, k["id"], status="mengirim", coba=k["coba"] + 1, mulai=time.time())
+    try:
+        minta, h = U.unggah(kn, DATA / "hasil" / f"{pid}.mp4", k["id"], platform=k["platform"], judul=p["judulYoutube"], deskripsi=p["deskripsi"], profil=s["profilUnggah"], halaman=s["halamanFacebook"])
+    except U.KirimGagal as e:
+        if e.tetap:
+            ubah_kiriman(pid, k["id"], status="gagal", galat=str(e), ragu=False)
+        elif k["coba"] > len(JEDA_COBA):
+            ubah_kiriman(pid, k["id"], status="gagal", galat=str(e), ragu=True)
+        else:
+            ubah_kiriman(pid, k["id"], status="menunggu", galat=f"{e} Dicoba lagi otomatis.", lagi=time.time() + JEDA_COBA[k["coba"] - 1])
+        return
+    if minta and not all(x in h for x in k["platform"]):
+        ubah_kiriman(pid, k["id"], status="diproses", permintaan=minta, galat="")
+    else:
+        tuntaskan(pid, k, h)
+
+
+def putaran_kirim():
+    with giliran:
+        kn = rahasia().get("uploadpost")
+        for p in semua() if kn else []:
+            for k in p.get("kiriman") or []:
+                t = time.time()
+                if k["status"] in ("mengirim", "diproses") or k["status"] == "menunggu" and p["status"] == "selesai" and (k["waktu"] or 0) <= t and k["lagi"] <= t:
+                    try:
+                        kirim_satu(p["id"], k, kn)
+                    except HTTPException:
+                        pass  # videonya dihapus
+                    except Exception as e:
+                        print("galat unggah", p["id"], type(e).__name__, e, flush=True)
+                        try:
+                            ubah_kiriman(p["id"], k["id"], status="gagal", ragu=True, galat="Unggahan gagal di panel. Coba lagi.")
+                        except HTTPException:
+                            pass
+
+
+def pengirim():
+    while True:
+        time.sleep(10)
+        try:
+            putaran_kirim()
+        except Exception as e:
+            print("galat putaran unggah", type(e).__name__, e, flush=True)
+
+
+threading.Thread(target=pengirim, daemon=True).start()
 
 
 # ---------------------------------------------------------------- suara & antrean
@@ -461,7 +652,7 @@ def berikutnya(s, w):
 def api_setelan():
     r, s, w = rahasia(), setelan(), datetime.now(ZONA)
     b = berikutnya(s, w)
-    return dict(**s, elevenlabs=bool(r.get("elevenlabs")), claude=bool(r.get("claude")), musik=baca(DATA / "musik.json", {}).get("nama") if (DATA / "musik").exists() else None,
+    return dict(**s, elevenlabs=bool(r.get("elevenlabs")), claude=bool(r.get("claude")), uploadpost=bool(r.get("uploadpost")), musik=baca(DATA / "musik.json", {}).get("nama") if (DATA / "musik").exists() else None,
                 sekarangJadwal=di_jadwal(s, w), berikutnya=b.isoformat() if b else None,
                 komputer=dict(nama=pekerja_terakhir.get("nama"), terakhir=pekerja_terakhir.get("waktu"), menyala=time.time() - pekerja_terakhir.get("waktu", 0) < 90))
 
@@ -485,8 +676,11 @@ async def ubah_setelan(req: Request):
         s["narator"] = d["narator"]
     if "musikDb" in d:
         s["musikDb"] = max(10, min(40, float(d["musikDb"])))
+    for k in ("profilUnggah", "halamanFacebook"):
+        if isinstance(d.get(k), str):
+            s[k] = d[k][:120]
     tulis(DATA / "setelan.json", s)
-    for k in ("elevenlabs", "claude"):
+    for k in ("elevenlabs", "claude", "uploadpost"):
         if isinstance(d.get(k), str):
             simpan_rahasia(**{k: d[k].strip()})
     return api_setelan()

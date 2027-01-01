@@ -2,7 +2,7 @@
 
 Panel untuk membuat video cerita balok 3D vertikal.
 
-- `server/`: panel (FastAPI). Menyimpan naskah, membuat suara lewat ElevenLabs, mencampur musik, mengatur jadwal.
+- `server/`: panel (FastAPI). Menyimpan naskah, membuat suara lewat ElevenLabs, mencampur musik, mengatur jadwal render, dan mengunggah video ke beberapa platform lewat Upload-Post (`kirim.py`).
 - `pekerja/`: perender untuk komputer Windows. Diunduh dari panel, lalu jalankan `PASANG.bat`.
 - `mesin/`: sumber mesin gambar three.js. Setelah diubah: `cd mesin && npm install && python3 rakit.py`.
 
