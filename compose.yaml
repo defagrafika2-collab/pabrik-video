@@ -18,7 +18,7 @@ services:
         mkdir -p /app
         python -c "import os,io,tarfile,urllib.request as u;tarfile.open(fileobj=io.BytesIO(u.urlopen(os.environ['SUMBER']).read())).extractall('/tmp/s',filter='data')"
         cp -r /tmp/s/*/. /app
-        pip install -q --no-cache-dir --root-user-action=ignore -r /app/server/syarat.txt
+        pip install -q --disable-pip-version-check --cache-dir /data/.pip --root-user-action=ignore -r /app/server/syarat.txt
         cd /app/server
         exec python -m uvicorn app:app --host 0.0.0.0 --port 8000 --log-level warning
     volumes: [data:/data]

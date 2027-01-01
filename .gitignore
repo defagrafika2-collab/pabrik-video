@@ -5,4 +5,5 @@ kerja/
 catatan.txt
 setelan.json
 *.mp3
+!server/statis/contoh/*.mp3
 *.mp4
