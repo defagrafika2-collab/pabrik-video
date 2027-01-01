@@ -1,0 +1,33 @@
+# Panel Pabrik Video. Terpisah dari aplikasi lain; hanya ikut jaringan Caddy supaya bisa dibuka lewat HTTPS.
+name: pabrik-video
+services:
+  panel:
+    image: python:3.12-slim
+    container_name: pabrik-video
+    restart: unless-stopped
+    environment:
+      DATA: /data
+      PEKERJA: /app/pekerja
+      KODE_PASANG: ${KODE_PASANG}
+      MODEL_CLAUDE: ${MODEL_CLAUDE}
+      SUMBER: ${SUMBER}
+    command:
+      - sh
+      - -ec
+      - |
+        mkdir -p /app
+        python -c "import os,io,tarfile,urllib.request as u;tarfile.open(fileobj=io.BytesIO(u.urlopen(os.environ['SUMBER']).read())).extractall('/tmp/s',filter='data')"
+        cp -r /tmp/s/*/. /app
+        pip install -q --no-cache-dir --root-user-action=ignore -r /app/server/syarat.txt
+        cd /app/server
+        exec python -m uvicorn app:app --host 0.0.0.0 --port 8000 --log-level warning
+    volumes: [data:/data]
+    networks: [caddy]
+    mem_limit: 1500m
+    cpus: 1.5
+volumes:
+  data:
+networks:
+  caddy:
+    name: defa-n8n_default
+    external: true

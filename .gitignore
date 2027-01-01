@@ -1,0 +1,8 @@
+node_modules/
+__pycache__/
+*.src.js
+kerja/
+catatan.txt
+setelan.json
+*.mp3
+*.mp4
