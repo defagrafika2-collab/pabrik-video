@@ -56,14 +56,14 @@ const AKS={
  topi_polisi:p=>{const K=p.hd;const t_=new T.Mesh(new T.CylinderGeometry(.56,.47,.24,26),mat(0x2c3a5c));t_.position.y=1.0;K.add(t_);const v_=new T.Mesh(new T.CylinderGeometry(.5,.5,.05,26,1,false,-1.1,2.2),mat(0x14161f));v_.position.set(0,.88,.14);K.add(v_);const b_=new T.Mesh(new T.CircleGeometry(.1,18),bm(0xffd43b));b_.position.set(0,1.0,.53);K.add(b_)},
  topi_pesta:p=>kerucut(0x7ae0c0)(p.hd),topi_lebar:p=>lebar(0xff9fc8)(p.hd),
  pipi_merah:p=>{for(const s of[-1,1]){const c=new T.Mesh(new T.CircleGeometry(.07,20),new T.MeshBasicMaterial({color:0xff7f7f,transparent:true,opacity:.55,toneMapped:false}));c.position.set(s*.235,.27,.345);c.rotation.y=s*.62;p.hd.add(c)}}};
-let buatan=[];
+let buatan=[],tempatB={};
 function buatTokoh(q){const o={skin:HEX(q.kulit,0xc98d62),shirt:HEX(q.baju,0x5b8fd1),pants:HEX(q.celana,0x39405a),hair:HEX(q.warnaRambut,0x241418),streak:HEX(q.warnaRambut2)||undefined,shoe:HEX(q.sepatu,0xffffff),style:q.rambut||'side',bow:HEX(q.pita,0xffd43b),lash:q.bulu?1:0,skirt:q.rok?1:0,stripe:HEX(q.garis)||undefined};
- const p=person(o);p.wr=o.hair;(q.aksesori||[]).forEach(a=>AKS[a]&&AKS[a](p));return p}
+ const p=person(o);p.wr=o.hair;(q.aksesori||[]).forEach(a=>AKS[a]&&AKS[a](p));pasangHiasan(p,q.hiasan);return p}
 const buang=p=>{S.remove(p);p.traverse(m=>{if(m.geometry&&m.geometry!==headG&&m.geometry!==faceG)m.geometry.dispose()})};
 // susunan otomatis sesuai jumlah tokoh
 const SUSUN={1:[[0,0]],2:[[-.86,0],[.86,0]],3:[[-1.45,-.2],[0,.35],[1.45,-.2]],4:[[-1.5,-1.1],[-.62,.3],[.72,.3],[1.55,-1.1]],5:[[-1.75,-1.3],[-1.0,.2],[0,-1.0],[1.0,.2],[1.75,-1.3]]};
 const KATA=(s,k,st)=>{if(!k)return .25;const b=x=>x.toLowerCase().replace(/[^a-z0-9]/g,'');const w=s.words.find(w=>b(w[0])==b(k));return w?Math.max(0,w[1]-st):.25};
-function buatAdegan(s,st){const a=s.adegan||{},P=TEMPAT[a.tempat]||TEMPAT.alun_siang,dz=P.dz||0;
+function buatAdegan(s,st){const a=s.adegan||{},P=tempatB[a.tempat]||TEMPAT[a.tempat]||Object.values(tempatB)[0]||TEMPAT.alun_siang,dz=P.dz||0;
  const semua=(a.tokoh||[]).filter(q=>C[q.id]),besar=semua.filter(q=>q.ukuran=='raksasa'),kecil=semua.filter(q=>q.ukuran!='raksasa').slice(0,5);
  const pos=SUSUN[Math.max(1,kecil.length)]||SUSUN[5],n=kecil.length,G=besar.length>0;
  const fi=kecil.findIndex(q=>q.id==a.fokus),fb=a.fokus&&besar.some(q=>q.id==a.fokus)||(!n&&G);
@@ -76,7 +76,7 @@ function buatAdegan(s,st){const a=s.adegan||{},P=TEMPAT[a.tempat]||TEMPAT.alun_s
  cam=[[kk[0][0]+f0,kk[0][1],kk[0][2]+dz+(f0?fz_:0)],[kk[1][0]+f2,kk[1][1],kk[1][2]+dz+(f2?fz_:0)]];look=[[f0,kk[2],dz],[f2,kk[3],dz]];
  if(G){if(fb){cam=[[.3,5.6,3+dz],[0,6.0,1.8+dz]];look=[[0,5.9,-6+dz],[0,6.1,-6+dz]]}else{cam=[[-.5,2.1,8.6+dz],[.2,2.9,9+dz]];look=[[0,2.7,dz],[0,4.5,-4+dz]]}}
  const ef=(a.efek||[]).filter(k=>EFEK[k]),t0=KATA(s,a.kataEfek,st),W_=Math.min(8,a.warga||0);
- const main=(q,x,z,i,t,ukr)=>{const sc=UKUR[ukr||q.ukuran]||.94;let ak=AKSI[q.aksi]||AKSI.diam;if(a.benda=='bakso'&&i==0&&!q.aksiTetap&&['diam','bicara',undefined].includes(q.aksi))ak=AKSI.bawa;
+ const main=(q,x,z,i,t,ukr)=>{const sc=UKUR[ukr||q.ukuran]||.94;let ak=AKSI[q.aksi]||AKSI.diam;if((a.benda=='bakso'||bendaB[a.benda]?.letak=='tangan')&&i==0&&!q.aksiTetap&&['diam','bicara',undefined].includes(q.aksi))ak=AKSI.bawa;
   const sx=x<0?-1:1,[o,f,g]=ak(t,i,sx,sc),gg=g||{},ry={depan:0,kiri:-1.2,kanan:1.2,belakang:PI}[q.hadap]??(o.ry??-x*.3),jt=o.jatuh;
   const oo={...o,s:sc,y:(gg.y||0)+(gg.yS||0)*sc+(q.y||0)};delete oo.ry;delete oo.jatuh;
   const X=x+(gg.x||0),Z=z+(gg.z||0)+dz,F=q.ekspresi&&q.ekspresi!='otomatis'?q.ekspresi:f;
@@ -84,13 +84,13 @@ function buatAdegan(s,st){const a=s.adegan||{},P=TEMPAT[a.tempat]||TEMPAT.alun_s
  return{...P,cam,look,f(t,u){kecil.forEach((q,i)=>main(q,pos[i][0],pos[i][1],i,t));
   besar.forEach((q,i)=>{const gk=q.aksi=='diam'||!q.aksi;main({...q,aksi:q.aksi},besar.length>1?(i?3:-3):0,-6.6,i,t,'raksasa');C[q.id].position.y-=gk||q.aksi!='duduk'&&q.aksi!='tidur'?1.9:0});
   for(let i=0;i<W_;i++){const s_=i%2?1:-1,q=i>>1;main({id:'k'+i,aksi:a.aksiWarga||'diam',ukuran:'normal'},s_*(1.9+(q%2)*.75),-2-q*1.25,i,t)}
-  if(a.benda&&BENDA[a.benda])BENDA[a.benda](t);
+  const bb=bendaB[a.benda];if(bb)tampilBenda(bb,t,bb.letak=='tangan'&&n?pos[0][0]:0,(n?pos[0][1]:0)+dz,n);else if(a.benda&&BENDA[a.benda])BENDA[a.benda](t);
   if(t>=t0)ef.forEach(k=>EFEK[k](t-t0,fx))}}}
 let Q_=1,RINGAN=false;
 window.kualitas=(q,ringan)=>{Q_=q;RINGAN=!!ringan;R.setSize(Math.round(W*q),Math.round(H*q),false);out.width=Math.round(W*q);out.height=Math.round(H*q);if(ringan&&sun.shadow.mapSize.x>1024){sun.shadow.mapSize.set(1024,1024);sun.shadow.map?.dispose();sun.shadow.map=null}};
 const PX='t_',hub=tm=>({...tm,tokoh:(tm.tokoh||[]).map(q=>({...q,id:PX+q.id})),segs:tm.segs.map(s=>({...s,voice:!s.voice||s.voice=='narator'||s.voice=='n'?'n':PX+s.voice,adegan:{...s.adegan,fokus:s.adegan?.fokus?PX+s.adegan.fokus:'',tokoh:(s.adegan?.tokoh||[]).map(q=>({...q,id:PX+q.id}))}}))});
-window.muat=(tm)=>{tm=hub(tm);buatan.forEach(k=>{buang(C[k]);delete C[k];delete VID[k]});buatan=[];for(const q of tm.tokoh||[]){if(C[q.id])continue;C[q.id]=buatTokoh(q);VID[q.id]=q.id;buatan.push(q.id)}
+window.muat=(tm)=>{tm=hub(tm);buatan.forEach(k=>{buang(C[k]);delete C[k];delete VID[k]});buatan=[];setB.forEach(hancur);setB=[];for(const k in bendaB)hancur(bendaB[k]);bendaB={};tempatB={};for(const q of tm.tempatBaru||[])tempatB[q.id]=buatTempat(q);for(const q of tm.bendaBaru||[])bendaB[q.id]=buatBenda(q);for(const q of tm.tokoh||[]){if(C[q.id])continue;C[q.id]=buatTokoh(q);VID[q.id]=q.id;buatan.push(q.id)}
  TM={part:1,et:'',...tm};let c=0;TM.segs.forEach((s,i)=>{s.shot='a'+i;SH[s.shot]=buatAdegan(s,c);c=s.cut});shotN=-1;lastT=-1;return TM.segs.length};
-window.katalog={tempat:Object.keys(TEMPAT),aksi:Object.keys(AKSI),efek:Object.keys(EFEK),benda:Object.keys(BENDA),aksesori:Object.keys(AKS),ukuran:Object.keys(UKUR)};
+window.katalog={tempat:Object.keys(TEMPAT),aksi:Object.keys(AKSI),efek:Object.keys(EFEK),benda:Object.keys(BENDA),aksesori:Object.keys(AKS),ukuran:Object.keys(UKUR),elemen:[...Object.keys(PB),...Object.keys(geo)]};
 // potret satu tokoh untuk daftar
 window.potret=(q)=>{const sim=[R.domElement.width,R.domElement.height];muat({total:2,tokoh:[q],judul:[],segs:[{voice:'n',start:0,end:2,cut:2,words:[],adegan:{tempat:'awan',kamera:'sedang',tokoh:[{id:q.id,aksi:'lambai'}]}}]});frame(1);const c=document.createElement('canvas');c.width=240;c.height=320;const k=out.width/1080;c.getContext('2d').drawImage(out,140*k,330*k,800*k,1066*k,0,0,240,320);return c.toDataURL('image/jpeg',.85)};

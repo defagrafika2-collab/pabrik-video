@@ -14,7 +14,7 @@ import suara as V
 
 SINI = Path(__file__).parent
 DATA = Path(os.environ.get("DATA", "/data"))
-for d in ("proyek", "suara", "audio", "garis", "hasil"):
+for d in ("proyek", "suara", "audio", "garis", "hasil", "sumber"):
     (DATA / d).mkdir(parents=True, exist_ok=True)
 PEKERJA = Path(os.environ.get("PEKERJA", SINI.parent / "pekerja"))
 ZONA = ZoneInfo("Asia/Jakarta")
@@ -140,7 +140,7 @@ def ambil(pid):
     p = baca(jalur(pid), None)
     if not p:
         raise HTTPException(404, "Video tidak ditemukan.")
-    return p
+    return {**dict(tempatBaru=[], bendaBaru=[], link="", sumber=None), **p}
 
 
 def ubah(pid, **k):
@@ -187,7 +187,7 @@ def daftar():
     return [{k: p.get(k) for k in ("id", "nama", "judulYoutube", "status", "persen", "galat", "dibuat", "durasi", "selesai")} for p in semua()]
 
 
-BARU = dict(judul1="", judul2="", judulYoutube="", deskripsi="", tokoh=[], adegan=[], ide="", status="draf", persen=0, galat="", sekarang=False)
+BARU = dict(judul1="", judul2="", judulYoutube="", deskripsi="", tokoh=[], tempatBaru=[], bendaBaru=[], adegan=[], ide="", link="", sumber=None, status="draf", persen=0, galat="", sekarang=False)
 
 
 @app.post("/api/proyek", dependencies=[Depends(masuk)])
@@ -197,7 +197,9 @@ async def buat(req: Request):
     p = {**BARU, "id": pid, "dibuat": time.time(), "nama": str(d.get("nama") or "Video baru")[:80], "ide": str(d.get("ide", ""))[:4000]}
     if d.get("salinDari"):
         a = ambil(d["salinDari"])
-        p.update({k: a[k] for k in ("judul1", "judul2", "judulYoutube", "deskripsi", "tokoh", "adegan", "ide")}, nama=(a["nama"] + " (salinan)")[:80])
+        p.update({k: a[k] for k in ("judul1", "judul2", "judulYoutube", "deskripsi", "tokoh", "tempatBaru", "bendaBaru", "adegan", "ide", "link", "sumber")}, nama=(a["nama"] + " (salinan)")[:80])
+        if (g := DATA / "sumber" / f"{a['id']}.jpg").exists():
+            (DATA / "sumber" / f"{pid}.jpg").write_bytes(g.read_bytes())
     tulis(jalur(pid), p)
     return p
 
@@ -217,7 +219,7 @@ async def simpan(pid: str, req: Request):
         ulang = [int(a.get("ulang") or 0) for a in d.get("adegan", [])]
         jeda = [a.get("jeda") for a in d.get("adegan", [])]
         try:
-            n = N.Naskah.model_validate({k: d.get(k, p.get(k)) for k in ("judul1", "judul2", "judulYoutube", "deskripsi", "tokoh", "adegan")})
+            n = N.Naskah.model_validate({k: d.get(k, p.get(k)) for k in ("judul1", "judul2", "judulYoutube", "deskripsi", "tokoh", "tempatBaru", "bendaBaru", "adegan")})
         except ValidationError as e:
             raise HTTPException(400, f"Isian belum benar di {' > '.join(map(str, e.errors()[0]['loc']))}.")
         b = n.model_dump()
@@ -226,9 +228,9 @@ async def simpan(pid: str, req: Request):
             a["ulang"] = ulang[i]
             if jeda[i]:
                 a["jeda"] = max(0.1, min(3, float(jeda[i])))
-        b["adegan"], b["tokoh"] = b["adegan"][:60], b["tokoh"][:12]
+        b["adegan"], b["tokoh"], b["tempatBaru"], b["bendaBaru"] = b["adegan"][:60], b["tokoh"][:12], b["tempatBaru"][:8], b["bendaBaru"][:8]
         isi_lama = [p.get(k) for k in b]
-        p.update(b, nama=str(d.get("nama", p["nama"]))[:80], ide=str(d.get("ide", p["ide"]))[:4000])
+        p.update(b, nama=str(d.get("nama", p["nama"]))[:80], ide=str(d.get("ide", p["ide"]))[:12000], link=str(d.get("link", p["link"]))[:300])
         if p["status"] == "selesai" and isi_lama != [p.get(k) for k in b]:
             p["status"] = "draf"
         tulis(jalur(pid), p)
@@ -240,7 +242,7 @@ def hapus(pid: str):
     with kunci:
         ambil(pid)
         jalur(pid).unlink()
-    for f in (DATA / "hasil" / f"{pid}.mp4", DATA / "audio" / f"{pid}.m4a", DATA / "garis" / f"{pid}.json"):
+    for f in (DATA / "hasil" / f"{pid}.mp4", DATA / "audio" / f"{pid}.m4a", DATA / "garis" / f"{pid}.json", DATA / "sumber" / f"{pid}.jpg"):
         f.unlink(missing_ok=True)
     return dict(ok=True)
 
@@ -261,11 +263,45 @@ def api_suara(nama: str):
 
 
 # ---------------------------------------------------------------- naskah
+def sumber(pid, p):
+    """Video sumber proyek ini; dibaca ulang hanya kalau linknya berganti."""
+    vid = N.id_video(p["link"])
+    if not vid:
+        if p["link"].strip():
+            raise N.NaskahGagal("Link itu bukan link video YouTube. Salin lewat tombol Bagikan di YouTube.")
+        return None
+    if (p["sumber"] or {}).get("id") != vid:
+        p = ubah(pid, sumber=N.baca_sumber(p["link"], DATA / "sumber" / f"{pid}.jpg", V.FF))
+    return p["sumber"]
+
+
+@app.post("/api/proyek/{pid}/sumber", dependencies=[Depends(masuk)])
+def api_sumber(pid: str):
+    try:
+        sb = sumber(pid, ambil(pid))
+    except N.NaskahGagal as e:
+        raise HTTPException(400, str(e))
+    if not sb:
+        raise HTTPException(400, "Tempel dulu link videonya.")
+    return sb
+
+
+@app.get("/api/proyek/{pid}/sumber.jpg", dependencies=[Depends(masuk)])
+def api_gambar_sumber(pid: str, unduh: int = 0):
+    ambil(pid)
+    f = DATA / "sumber" / f"{pid}.jpg"
+    if not f.exists():
+        raise HTTPException(404, "Cuplikan tidak ada.")
+    return FileResponse(f, media_type="image/jpeg", filename="cuplikan-video.jpg" if unduh else None)
+
+
 @app.post("/api/proyek/{pid}/perintah", dependencies=[Depends(masuk)])
 def api_perintah(pid: str):
     p = ambil(pid)
-    ac = N.acuan(p["ide"])
-    return dict(teks=N.perintah_salin(p["ide"], ac), acuan=ac)
+    try:
+        return dict(teks=N.perintah_salin(p["ide"], sumber(pid, p)))
+    except N.NaskahGagal as e:
+        raise HTTPException(400, str(e))
 
 
 def pasang_naskah(pid, n):
@@ -291,7 +327,7 @@ def api_tulis(pid: str):
         raise HTTPException(400, "API key Claude belum dipasang di Setelan.")
     p = ambil(pid)
     try:
-        return pasang_naskah(pid, N.tulis(p["ide"], N.acuan(p["ide"]), k))
+        return pasang_naskah(pid, N.tulis(p["ide"], sumber(pid, p), DATA / "sumber" / f"{pid}.jpg", k))
     except N.NaskahGagal as e:
         raise HTTPException(502, str(e))
 

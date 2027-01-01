@@ -34,3 +34,4 @@ label{display:grid;gap:4px;font-size:.9rem;color:var(--samar);min-width:0}label>
 dialog{border:1px solid var(--garis);border-radius:12px;background:var(--kartu);color:var(--tinta);padding:20px;width:min(92vw,460px)}dialog::backdrop{background:rgb(8 12 24/.6)}dialog form{display:grid;gap:16px}
 ol{margin:0;padding-left:22px;display:grid;gap:8px}
 @media(prefers-reduced-motion:reduce){button:active{transform:none!important}}
+.sumber{display:grid;gap:4px}.sumber img{width:100%;border-radius:8px;display:block;margin-bottom:6px}.sumber details p{white-space:pre-line;margin-top:6px}

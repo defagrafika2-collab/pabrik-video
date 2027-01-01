@@ -202,7 +202,7 @@ def susun(proyek, durasi):
                          words=[[w, t + x, t + y] for w, x, y in kata], adegan=a))
         t += d + jeda
     judul = [x.strip().upper() for x in (proyek.get("judul1"), proyek.get("judul2")) if x and x.strip()]
-    return dict(total=t, judul=judul, tokoh=proyek["tokoh"], segs=segs)
+    return dict(total=t, judul=judul, tokoh=proyek["tokoh"], tempatBaru=proyek.get("tempatBaru") or [], bendaBaru=proyek.get("bendaBaru") or [], segs=segs)
 
 
 # ---------------------------------------------------------------- efek suara
