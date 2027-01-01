@@ -37,7 +37,7 @@ def tulis(p, d, rahasia=False):
     t.replace(p)
 
 
-SETELAN = dict(jamMulai="01:00", jamSelesai="05:00", hari=[0, 1, 2, 3, 4, 5, 6], jadwalAktif=True, tempo=1.0, musikDb=24, efekSuara=True, narator="narator_ara")
+SETELAN = dict(jamMulai="01:00", jamSelesai="05:00", hari=[0, 1, 2, 3, 4, 5, 6], jadwalAktif=True, tempo=1.0, musikDb=24, efekSuara=True, narator="narator_yono")
 setelan = lambda: {**SETELAN, **baca(DATA / "setelan.json", {})}
 rahasia = lambda: baca(DATA / "rahasia.json", {})
 

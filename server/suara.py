@@ -5,12 +5,14 @@ from pathlib import Path
 import imageio_ffmpeg
 import numpy as np
 import soundfile as sf
+from scipy.ndimage import maximum_filter1d, uniform_filter1d
 from scipy.signal import butter, fftconvolve, sosfilt, sosfiltfilt
 
 FF = imageio_ffmpeg.get_ffmpeg_exe()
 SR = 44100
 # id suara, geser nada (semiton), penyesuai tempo. Suara dipakai apa adanya: menggeser dan meratakan nada membuatnya redup dan kaku.
 SUARA = {
+    "narator_yono": ("wtaAYw9Hw6Q1hObmf9qF", 0, 1.0),
     "narator_ara": ("PdpmT2AR9MqntVMKRiRT", 0, 1.0),
     "narator_naya": ("Mmxx4LIgXY55V0tU6nqZ", 0, 1.06),
     "narator_imel": ("aMfahrPrIAeZCR24Twfe", 0, 1.0),
@@ -63,7 +65,7 @@ def _minta(teks, jenis, seed, kunci):
 
 
 def kunci_adegan(teks, jenis, rasa, ulang, tempo):
-    return hashlib.sha1(json.dumps([bersih(teks), SUARA[jenis], rasa, ulang, round(tempo, 2), "v3"]).encode()).hexdigest()[:20]
+    return hashlib.sha1(json.dumps([bersih(teks), SUARA[jenis], rasa, ulang, round(tempo, 2), "v4"]).encode()).hexdigest()[:20]
 
 
 def _pcm(mp3, saring, sr=SR):
@@ -119,7 +121,12 @@ def _potong(y, d, mulai, akhir, teks, laju, fw, fj):
             yy[c:c + 220] *= w[::-1]
     yy[:300] *= np.linspace(0, 1, 300)
     yy[-1500:] *= np.linspace(1, 0, 1500)[-len(yy[-1500:]):]
-    y = yy * 10 ** ((-20 - keras(yy)) / 20)
+    # samakan kerasnya; puncak tajam (suara berat) diredam dulu supaya tidak dipelankan pembatas akhir
+    y = yy
+    for _ in range(3):
+        y = y * 10 ** ((-20 - keras(y)) / 20)
+        e = uniform_filter1d(maximum_filter1d(np.abs(y), 441), 441)
+        y = y * np.minimum(1, 0.38 / (e + 1e-9))
     dur = len(y) / SR
     asli, t, baru = teks.split(), [], True
     for i in range(mulai, akhir):
